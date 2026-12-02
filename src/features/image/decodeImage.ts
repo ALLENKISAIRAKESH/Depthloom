@@ -6,35 +6,8 @@ function sanitizeDisplayName(name: string): string {
   return cleaned.slice(0, 64) || "untitled-image";
 }
 
-async function decodeWithImageElement(blob: Blob, name: string): Promise<DecodedImage> {
-  const objectUrl = URL.createObjectURL(blob);
-  return new Promise<DecodedImage>((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const check = validateImageDimensions(img.naturalWidth, img.naturalHeight);
-      if (!check.valid) {
-        URL.revokeObjectURL(objectUrl);
-        reject(new Error(check.error));
-        return;
-      }
-      resolve({
-        source: img,
-        width: img.naturalWidth,
-        height: img.naturalHeight,
-        name,
-        cleanup: () => URL.revokeObjectURL(objectUrl),
-      });
-    };
-    img.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
-      reject(new Error("This image could not be opened. Try another file."));
-    };
-    img.src = objectUrl;
-  });
-}
-
 /**
- * Safely validate and decode a local File into a CanvasImageSource with deterministic cleanup.
+ * Safely validate and decode a local File into a CanvasImageSource + preview URL.
  */
 export async function decodeImageFile(file: File): Promise<DecodedImage> {
   const fileCheck = validateImageFile(file);
@@ -43,31 +16,72 @@ export async function decodeImageFile(file: File): Promise<DecodedImage> {
   }
 
   const displayName = sanitizeDisplayName(file.name);
+  const previewUrl = URL.createObjectURL(file);
 
-  if (typeof createImageBitmap === "function") {
-    try {
-      const bitmap = await createImageBitmap(file);
-      const dimCheck = validateImageDimensions(bitmap.width, bitmap.height);
-      if (!dimCheck.valid) {
-        bitmap.close();
-        throw new Error(dimCheck.error);
+  return new Promise<DecodedImage>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const check = validateImageDimensions(img.naturalWidth, img.naturalHeight);
+      if (!check.valid) {
+        URL.revokeObjectURL(previewUrl);
+        reject(new Error(check.error));
+        return;
       }
-      return {
-        source: bitmap,
-        width: bitmap.width,
-        height: bitmap.height,
+      resolve({
+        source: img,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
         name: displayName,
-        cleanup: () => {
-          bitmap.close();
-        },
-      };
-    } catch (error) {
-      // Fall back to HTMLImageElement for SVG/edge decode quirks unless it was our dimension error
-      if (error instanceof Error && error.message.includes("limit")) {
-        throw error;
-      }
-    }
-  }
+        previewUrl,
+        cleanup: () => URL.revokeObjectURL(previewUrl),
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(previewUrl);
+      reject(new Error("This image could not be opened. Try another file."));
+    };
+    img.src = previewUrl;
+  });
+}
 
-  return decodeWithImageElement(file, displayName);
+export interface DecodedVideo {
+  video: HTMLVideoElement;
+  width: number;
+  height: number;
+  name: string;
+  cleanup: () => void;
+}
+
+/**
+ * Validate and load a local video file for real-time ASCII frame playback.
+ */
+export async function decodeVideoFile(file: File): Promise<DecodedVideo> {
+  if (!file || !file.type.startsWith("video/")) {
+    throw new Error("Choose a supported video file (MP4, WebM, or MOV).");
+  }
+  const objectUrl = URL.createObjectURL(file);
+  const video = document.createElement("video");
+  video.muted = true;
+  video.loop = true;
+  video.playsInline = true;
+  video.src = objectUrl;
+
+  await new Promise<void>((resolve, reject) => {
+    video.onloadedmetadata = () => resolve();
+    video.onerror = () => reject(new Error("This video could not be decoded in your browser."));
+  });
+
+  await video.play();
+
+  return {
+    video,
+    width: video.videoWidth || 640,
+    height: video.videoHeight || 480,
+    name: sanitizeDisplayName(file.name),
+    cleanup: () => {
+      video.pause();
+      video.src = "";
+      URL.revokeObjectURL(objectUrl);
+    },
+  };
 }

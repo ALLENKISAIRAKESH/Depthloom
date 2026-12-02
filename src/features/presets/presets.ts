@@ -3,35 +3,38 @@ import type { PresetDefinition, RendererSettings } from "../renderer/types";
 
 export const CURATED_PRESETS: PresetDefinition[] = [
   {
-    id: "studio-mint",
-    name: "Studio Mint",
-    description: "Balanced standard glyphs in crisp electric mint",
+    id: "kinetic-portrait",
+    name: "Kinetic Void",
+    description: "Vivid full-color shimmering tiers floating on pure black",
     settings: {
-      columns: 112,
-      glyphSet: "standard",
-      contrast: 1.1,
-      brightness: 0.0,
-      invert: false,
-      palette: "mint",
-      background: "darkroom",
+      fontSize: 8,
+      liveShimmer: 0.45,
+      liveFlow: 1.8,
+      waveStrength: 18,
+      colorBoost: 1.2,
+      cutoff: 20,
+      glyphSet: "tiers",
+      palette: "original",
+      background: "void",
       depthMode: "simulated",
       depthStrength: 0.55,
     },
   },
   {
-    id: "original-signal",
-    name: "Original Signal",
-    description: "True source colors with fine typographic density",
+    id: "studio-mint",
+    name: "Studio Mint",
+    description: "Electric mint glyph tiers with balanced depth parallax",
     settings: {
-      columns: 124,
+      fontSize: 8,
+      liveShimmer: 0.35,
+      liveFlow: 1.4,
+      colorBoost: 1.25,
+      cutoff: 16,
       glyphSet: "standard",
-      contrast: 1.05,
-      brightness: 0.0,
-      invert: false,
-      palette: "original",
+      palette: "mint",
       background: "darkroom",
       depthMode: "simulated",
-      depthStrength: 0.5,
+      depthStrength: 0.6,
     },
   },
   {
@@ -39,13 +42,14 @@ export const CURATED_PRESETS: PresetDefinition[] = [
     name: "Noir Halftone",
     description: "High-contrast monochrome dot cadence",
     settings: {
-      columns: 96,
-      glyphSet: "dots",
+      fontSize: 9,
+      liveShimmer: 0.2,
+      liveFlow: 1.0,
       contrast: 1.45,
-      brightness: -0.02,
-      invert: false,
+      cutoff: 24,
+      glyphSet: "dots",
       palette: "mono",
-      background: "darkroom",
+      background: "void",
       depthMode: "simulated",
       depthStrength: 0.65,
     },
@@ -53,29 +57,31 @@ export const CURATED_PRESETS: PresetDefinition[] = [
   {
     id: "amber-matrix",
     name: "Amber Matrix",
-    description: "Warm phosphor blocks with strong tonal bite",
+    description: "Warm phosphor blocks with strong depth breathing",
     settings: {
-      columns: 84,
-      glyphSet: "blocks",
+      fontSize: 10,
+      liveShimmer: 0.3,
+      liveFlow: 2.2,
       contrast: 1.3,
-      brightness: 0.04,
-      invert: false,
+      cutoff: 18,
+      glyphSet: "blocks",
       palette: "amber",
-      background: "charcoal",
+      background: "void",
       depthMode: "simulated",
-      depthStrength: 0.7,
+      depthStrength: 0.75,
     },
   },
   {
     id: "blueprint-ice",
     name: "Blueprint Ice",
-    description: "Minimal geometric characters with cool depth parallax",
+    description: "Cool minimal shapes with deep interactive waves",
     settings: {
-      columns: 104,
+      fontSize: 8,
+      liveShimmer: 0.4,
+      liveFlow: 1.6,
+      waveStrength: 24,
+      cutoff: 18,
       glyphSet: "minimal",
-      contrast: 1.25,
-      brightness: 0.02,
-      invert: false,
       palette: "ice",
       background: "darkroom",
       depthMode: "simulated",
@@ -86,14 +92,14 @@ export const CURATED_PRESETS: PresetDefinition[] = [
 
 export interface SerializedPreset {
   app: "depthloom";
-  version: 1;
+  version: 2;
   settings: RendererSettings;
 }
 
 export function serializeSettingsJson(settings: RendererSettings): string {
   const payload: SerializedPreset = {
     app: "depthloom",
-    version: 1,
+    version: 2,
     settings: sanitizeSettings(settings),
   };
   return JSON.stringify(payload, null, 2);

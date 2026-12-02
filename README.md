@@ -2,24 +2,24 @@
 
 > **Motto:** *Weave images into dimensions.*
 
-Depthloom is a local-first creative studio that transforms images into living, depth-aware glyph compositions directly in your browser using Canvas 2D.
+Depthloom is a local-first, full-viewport interactive ASCII & glyph studio that transforms photos, local videos, and live webcam feeds into living, depth-aware typographic art directly in your browser using Canvas 2D.
 
 ## Live Studio Preview
 
-Captured from the running application (`Studio Mint`, `Noir Halftone`, and `Amber Matrix` presets):
+Captured from the running application (`Studio Mint`, `Kinetic Void`, and `Amber Matrix` presets):
 
-| Studio Mint | Noir Halftone | Amber Matrix |
+| Studio Mint | Kinetic Void | Amber Matrix |
 |---|---|---|
-| ![Studio Mint](docs/screenshots/studio-mint.png) | ![Noir Halftone](docs/screenshots/noir-halftone.png) | ![Amber Matrix](docs/screenshots/amber-matrix.png) |
+| ![Studio Mint](docs/screenshots/studio-mint.png) | ![Kinetic Void](docs/screenshots/noir-halftone.png) | ![Amber Matrix](docs/screenshots/amber-matrix.png) |
 
 ## Features
 
-- **Local-first privacy:** All image decoding, sampling, depth computation, audio/camera modulation, and exports run in browser memory. Nothing is uploaded.
-- **Image import & built-in studies:** Drag-and-drop or file picker (`PNG`, `JPG`, `WebP`, `GIF`; up to 20 MB / 36 MP) plus three built-in procedural samples (`Prism Sphere`, `Horizon Ridges`, `Signal Bust`).
-- **Typographic Canvas 2D engine:** Pre-sampled glyph grids with `Standard`, `Block`, `Minimal`, `Dots`, and `Custom` ramps, brightness/contrast/invert controls, `Contain`/`Cover` fit, and `Original`, `Mint`, `Amber`, `Ice`, and `Mono` palettes.
-- **Depth-aware layers:** Choose `Off` (2D), `Simulated` (local tone/salience heuristic), `Custom` (upload a grayscale depth map), or opt-in `Local AI` (lazy-loaded browser ONNX estimation with automatic fallback), with `3–5` quantized bands and depth preview.
-- **Interactive motion & live modulation:** Single `requestAnimationFrame` loop with spring-damped parallax, bounded ripple displacement, `prefers-reduced-motion` support, plus opt-in local audio reactivity and camera tilt.
-- **Presets & exports:** 5 curated presets, JSON preset save/load, `1×`/`2×`/`3×` high-resolution PNG export, and 4-second WebM canvas recording.
+- **Full-viewport pure-black canvas:** Minimal floating bottom-right dock (`+`, `⚙`, `⬇`, `📷`), collapsible frosted-glass settings drawer (`S`), and `H` to hide all UI chrome.
+- **Kinetic particle & wave physics:** Radial center-out intro reveal (`Space`), tiered organic character shimmer, continuous breathing flow, close-range pointer repulsion, and click/drag expanding circular shockwaves.
+- **Multi-source media:** Multi-image gallery with thumbnail strip (`←` / `→` switching), local video-to-ASCII playback, explicit opt-in live webcam-to-ASCII (`C`), plus three built-in procedural starter studies.
+- **Depth-aware layers:** `Off` (2D), `Simulated` (local tone/salience heuristic), `Custom` grayscale depth map upload, and opt-in `Local AI` browser ONNX estimation with automatic fallback.
+- **Live audio modulation & exports:** Opt-in local audio file or microphone reactivity, 5 curated presets, JSON preset save/load, `1×`/`2×`/`3×` high-resolution PNG export, and 4-second WebM canvas recording.
+- **Local-first privacy:** All image, video, webcam, audio, and export processing stays in browser memory.
 
 ## Installation & Setup
 
@@ -57,16 +57,16 @@ npm run test:e2e    # Headless Chrome end-to-end check
 docs/screenshots/    Real application captures
 public/              Static favicon asset
 src/
-  app/               Studio shell and state lifecycle
-  components/        TopBar, ArtworkStage, ControlRail
+  app/               Full-viewport studio shell, shortcuts, and media lifecycle
+  components/        Collapsible StudioDrawer
   features/
     audio/           Local audio file & opt-in microphone band analyzer
-    camera/          Opt-in local webcam parallax tracker
+    camera/          Opt-in webcam parallax helpers
     depth/           DepthProvider interface & optional browser ONNX depth
-    image/           File/dimension validation, decode, procedural samples
+    image/           File/dimension validation, image/video decode, starter samples
     interaction/     Bounded pointer field & single-owner rAF controller
     presets/         Curated presets & JSON validation
-    renderer/        Sampling, luminance, glyph ramps, Canvas 2D, PNG/WebM export
+    renderer/        Kinetic particle/wave engine, sampling, luminance, PNG/WebM export
   hooks/             useReducedMotion
 tests/               Vitest unit/UI tests & Playwright Chrome E2E script
 ```
@@ -75,4 +75,4 @@ See [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) for current boundaries and [AGE
 
 ## License
 
-Released under the **MIT License**. See [LICENSE](LICENSE) for full terms.
+Released under the **MIT License**. See [LICENSE](LICENSE).

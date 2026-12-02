@@ -31,7 +31,7 @@ async function waitForServer(url, timeoutMs = 15000) {
       const res = await fetch(url);
       if (res.ok) return;
     } catch {
-      // Wait for server startup
+      // Wait for preview server
     }
     await new Promise((r) => setTimeout(r, 250));
   }
@@ -42,10 +42,11 @@ async function main() {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
 
   const viteBin = path.join(ROOT, "node_modules", "vite", "bin", "vite.js");
-  const server = spawn(process.execPath, [viteBin, "preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
-    cwd: ROOT,
-    stdio: "pipe",
-  });
+  const server = spawn(
+    process.execPath,
+    [viteBin, "preview", "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"],
+    { cwd: ROOT, stdio: "pipe" },
+  );
 
   let browser;
   try {
@@ -85,16 +86,14 @@ async function main() {
     });
 
     await page.goto(URL, { waitUntil: "domcontentloaded" });
-    await page.getByText("Drop an image to begin.").waitFor();
+    await page.getByText("Live Depth-Aware ASCII Studio").waitFor();
 
-    // 1. Load built-in sample "Prism Sphere"
+    // 1. Load Prism Sphere sample and wait for intro stagger reveal to settle
     await page.getByRole("button", { name: "Prism Sphere" }).click();
-    await page.getByText(/sample-prism-sphere\.png/).waitFor();
+    await page.waitForTimeout(1600);
 
-    // Verify canvas is populated with non-empty pixels across the center artwork area
-    await page.waitForTimeout(150);
     const canvasPixels = await page.evaluate(() => {
-      const canvas = document.querySelector("canvas");
+      const canvas = document.querySelector("canvas#canvas");
       if (!canvas) return 0;
       const ctx = canvas.getContext("2d");
       if (!ctx) return 0;
@@ -109,62 +108,54 @@ async function main() {
       throw new Error("Canvas remained blank after loading Prism Sphere sample.");
     }
 
-    // 2. Capture Studio Mint preset screenshot
+    // 2. Click on canvas to trigger expanding circular wave + capture Studio Mint screenshot
+    await page.locator("#settingsToggle").click();
     await page.getByRole("button", { name: "Studio Mint" }).click();
-    await page.waitForTimeout(150);
+    await page.mouse.click(620, 440);
+    await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "studio-mint.png") });
 
-    // 3. Pointer interaction test over canvas
-    const canvasBox = await page.locator("canvas").boundingBox();
-    if (!canvasBox) throw new Error("Canvas bounding box missing.");
-    await page.mouse.move(canvasBox.x + canvasBox.width * 0.45, canvasBox.y + canvasBox.height * 0.45);
-    await page.mouse.move(canvasBox.x + canvasBox.width * 0.58, canvasBox.y + canvasBox.height * 0.52, { steps: 5 });
-    await page.waitForTimeout(120);
-
-    // 4. Switch to Noir Halftone and capture screenshot
-    await page.getByRole("button", { name: "Signal Bust" }).waitFor({ state: "hidden" }).catch(() => {});
-    await page.getByRole("button", { name: "Noir Halftone" }).click();
-    await page.waitForTimeout(150);
+    // 3. Switch to Signal Bust sample and capture Kinetic Void screenshot
+    await page.getByRole("button", { name: "Kinetic Void" }).click();
+    await page.keyboard.press("ArrowRight").catch(() => {});
+    await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "noir-halftone.png") });
 
-    // 5. Switch to Amber Matrix and toggle depth band preview
+    // 4. Switch to Amber Matrix preset and capture screenshot
     await page.getByRole("button", { name: "Amber Matrix" }).click();
-    await page.waitForTimeout(150);
+    await page.waitForTimeout(250);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "amber-matrix.png") });
 
-    await page.getByLabel("Preview bands").check();
-    await page.waitForTimeout(80);
-    await page.getByLabel("Preview bands").uncheck();
-
-    // 6. Invalid file test (text disguised as .png) preserves current artwork and shows alert
+    // 5. Invalid file upload shows toast and keeps app running
     const invalidPath = path.join(ROOT, "tests", "e2e", "tmp-invalid.png");
     fs.writeFileSync(invalidPath, "not actually a png");
     try {
-      await page.locator('input[aria-label="Upload source image"]').setInputFiles(invalidPath);
-      await page.getByRole("alert").waitFor();
+      await page.locator("#imageInput").setInputFiles(invalidPath);
+      await page.locator("#toast.show").waitFor();
     } finally {
       fs.unlinkSync(invalidPath);
     }
 
-    // 7. Export PNG download test
+    // 6. Export PNG download test
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: /Export PNG/i }).click(),
+      page.locator("#panel").getByRole("button", { name: "Export PNG", exact: true }).click(),
     ]);
     const downloadPath = await download.path();
     const stat = downloadPath ? fs.statSync(downloadPath) : null;
     if (!stat || stat.size < 5000) {
-      throw new Error(`Exported PNG was missing or unexpectedly small (${stat?.size ?? 0} bytes).`);
+      throw new Error(`Exported PNG was missing or too small (${stat?.size ?? 0} bytes).`);
     }
 
-    // 8. Reset and Clear flows
-    await page.getByRole("button", { name: "Reset", exact: true }).click();
-    await page.getByRole("button", { name: "Clear" }).click();
-    await page.getByText("Drop an image to begin.").waitFor();
+    // 7. Test Hide UI (H) toggle and restore
+    await page.keyboard.press("h");
+    await page.waitForTimeout(100);
+    const cornerHidden = await page.locator("#cornerControls").evaluate((el) => el.classList.contains("hidden"));
+    if (!cornerHidden) throw new Error("Pressing H did not hide corner controls.");
+    await page.keyboard.press("h");
 
-    // 9. Mobile viewport overflow check
+    // 8. Mobile viewport overflow check
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Horizon Ridges" }).click();
     await page.waitForTimeout(150);
     const overflow = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -175,10 +166,10 @@ async function main() {
     }
 
     if (consoleErrors.length > 0 || pageErrors.length > 0) {
-      throw new Error(`Browser errors detected: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);
+      throw new Error(`Browser errors: console=${JSON.stringify(consoleErrors)} page=${JSON.stringify(pageErrors)}`);
     }
     if (externalImageRequests.length > 0) {
-      throw new Error(`Unexpected external network requests: ${JSON.stringify(externalImageRequests)}`);
+      throw new Error(`Unexpected external requests: ${JSON.stringify(externalImageRequests)}`);
     }
 
     console.log(

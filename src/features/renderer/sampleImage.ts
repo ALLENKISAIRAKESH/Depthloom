@@ -1,7 +1,7 @@
 import { rgbToLuminance } from "./luminance";
 import type { DecodedImage, FitMode, GridMetrics, SampledGrid } from "./types";
 
-export const DEFAULT_GLYPH_ASPECT = 0.6;
+export const DEFAULT_GLYPH_ASPECT = 0.62;
 
 export interface SourcePlacement {
   sx: number;
@@ -34,6 +34,10 @@ export function computeGridMetrics(
     rows,
     cellW,
     cellH,
+    offsetX: 0,
+    offsetY: 0,
+    renderW: safeWidth,
+    renderH: safeHeight,
     width: safeWidth,
     height: safeHeight,
   };
@@ -55,7 +59,6 @@ export function computeSourcePlacement(
   const safeDstW = Math.max(1, dstWidth);
   const safeDstH = Math.max(1, dstHeight);
 
-  // Account for non-square glyph cells when matching source aspect ratio in grid space
   const visualDstW = safeDstW * glyphAspect;
   const visualDstH = safeDstH;
 
@@ -75,7 +78,6 @@ export function computeSourcePlacement(
     };
   }
 
-  // "contain": preserve the full subject centered inside the grid
   const scale = Math.min(visualDstW / safeSrcW, visualDstH / safeSrcH);
   const dw = Math.max(1, (safeSrcW * scale) / glyphAspect);
   const dh = Math.max(1, safeSrcH * scale);
@@ -92,13 +94,13 @@ export function computeSourcePlacement(
 }
 
 /**
- * Downsample an image once onto an offscreen grid canvas and precompute luminance/alpha arrays.
- * Reuses the provided scratch canvas to minimize DOM allocations.
+ * Downsample an image directly to the grid dimensions (columns x rows)
+ * and precompute luminance/alpha arrays once.
  */
 export function sampleImageToGrid(
   image: DecodedImage,
   metrics: GridMetrics,
-  fitMode: FitMode,
+  _fitMode: FitMode,
   scratchCanvas?: HTMLCanvasElement,
 ): SampledGrid | null {
   const canvas = scratchCanvas ?? document.createElement("canvas");
@@ -109,24 +111,7 @@ export function sampleImageToGrid(
   if (!ctx) return null;
 
   ctx.clearRect(0, 0, metrics.columns, metrics.rows);
-  const placement = computeSourcePlacement(
-    image.width,
-    image.height,
-    metrics.columns,
-    metrics.rows,
-    fitMode,
-  );
-  ctx.drawImage(
-    image.source,
-    placement.sx,
-    placement.sy,
-    placement.sw,
-    placement.sh,
-    placement.dx,
-    placement.dy,
-    placement.dw,
-    placement.dh,
-  );
+  ctx.drawImage(image.source, 0, 0, metrics.columns, metrics.rows);
 
   const pixels = ctx.getImageData(0, 0, metrics.columns, metrics.rows).data;
   const totalCells = metrics.columns * metrics.rows;

@@ -3,33 +3,41 @@ import type { RendererSettings } from "./types";
 export const DEFAULT_CUSTOM_RAMP = " .:-=+*#%@";
 
 export const SETTINGS_LIMITS = {
-  columns: { min: 40, max: 200, step: 4 },
+  fontSize: { min: 5, max: 16, step: 1 },
+  liveShimmer: { min: 0, max: 1, step: 0.05 },
+  liveFlow: { min: 0, max: 6, step: 0.2 },
+  waveStrength: { min: 0, max: 40, step: 1 },
+  colorBoost: { min: 0.8, max: 1.9, step: 0.05 },
+  cutoff: { min: 0, max: 90, step: 2 },
   contrast: { min: 0.4, max: 2.2, step: 0.1 },
   brightness: { min: -0.35, max: 0.35, step: 0.02 },
   depthStrength: { min: 0, max: 1, step: 0.05 },
   depthBands: { min: 3, max: 5, step: 1 },
-  motionStrength: { min: 0, max: 1.5, step: 0.05 },
-  motionRadius: { min: 60, max: 260, step: 10 },
+  motionRadius: { min: 40, max: 220, step: 10 },
 } as const;
 
 export const DEFAULT_SETTINGS: RendererSettings = {
-  columns: 112,
-  glyphSet: "standard",
+  fontSize: 8,
+  liveShimmer: 0.45,
+  liveFlow: 1.8,
+  waveStrength: 18,
+  colorBoost: 1.2,
+  cutoff: 20,
+  glyphSet: "tiers",
   customRamp: DEFAULT_CUSTOM_RAMP,
   contrast: 1.0,
   brightness: 0.0,
   invert: false,
   palette: "original",
   fitMode: "contain",
-  background: "darkroom",
+  background: "void",
   depthMode: "simulated",
   depthStrength: 0.55,
   depthInvert: false,
   depthBands: 4,
   depthPreview: false,
   motionEnabled: true,
-  motionStrength: 0.85,
-  motionRadius: 145,
+  motionRadius: 80,
   exportScale: 2,
 };
 
@@ -44,10 +52,10 @@ export function sanitizeSettings(
   partial: Partial<RendererSettings>,
   base: RendererSettings = DEFAULT_SETTINGS,
 ): RendererSettings {
-  const validGlyphSets = new Set(["standard", "blocks", "minimal", "dots", "custom"]);
+  const validGlyphSets = new Set(["tiers", "standard", "blocks", "minimal", "dots", "custom"]);
   const validPalettes = new Set(["original", "mint", "amber", "ice", "mono"]);
   const validFits = new Set(["contain", "cover"]);
-  const validBackgrounds = new Set(["darkroom", "charcoal", "transparent"]);
+  const validBackgrounds = new Set(["void", "darkroom", "transparent"]);
   const validDepthModes = new Set(["off", "simulated", "custom", "ai"]);
   const validScales = new Set([1, 2, 3]);
 
@@ -55,12 +63,52 @@ export function sanitizeSettings(
   const trimmedRamp = rawRamp.replace(/[\r\n\t]/g, "").slice(0, 96);
 
   return {
-    columns: Math.round(
+    fontSize: Math.round(
       clampNumber(
-        partial.columns ?? base.columns,
-        SETTINGS_LIMITS.columns.min,
-        SETTINGS_LIMITS.columns.max,
-        base.columns,
+        partial.fontSize ?? base.fontSize,
+        SETTINGS_LIMITS.fontSize.min,
+        SETTINGS_LIMITS.fontSize.max,
+        base.fontSize,
+      ),
+    ),
+    liveShimmer: Number(
+      clampNumber(
+        partial.liveShimmer ?? base.liveShimmer,
+        SETTINGS_LIMITS.liveShimmer.min,
+        SETTINGS_LIMITS.liveShimmer.max,
+        base.liveShimmer,
+      ).toFixed(2),
+    ),
+    liveFlow: Number(
+      clampNumber(
+        partial.liveFlow ?? base.liveFlow,
+        SETTINGS_LIMITS.liveFlow.min,
+        SETTINGS_LIMITS.liveFlow.max,
+        base.liveFlow,
+      ).toFixed(1),
+    ),
+    waveStrength: Math.round(
+      clampNumber(
+        partial.waveStrength ?? base.waveStrength,
+        SETTINGS_LIMITS.waveStrength.min,
+        SETTINGS_LIMITS.waveStrength.max,
+        base.waveStrength,
+      ),
+    ),
+    colorBoost: Number(
+      clampNumber(
+        partial.colorBoost ?? base.colorBoost,
+        SETTINGS_LIMITS.colorBoost.min,
+        SETTINGS_LIMITS.colorBoost.max,
+        base.colorBoost,
+      ).toFixed(2),
+    ),
+    cutoff: Math.round(
+      clampNumber(
+        partial.cutoff ?? base.cutoff,
+        SETTINGS_LIMITS.cutoff.min,
+        SETTINGS_LIMITS.cutoff.max,
+        base.cutoff,
       ),
     ),
     glyphSet:
@@ -114,14 +162,6 @@ export function sanitizeSettings(
       typeof partial.depthPreview === "boolean" ? partial.depthPreview : base.depthPreview,
     motionEnabled:
       typeof partial.motionEnabled === "boolean" ? partial.motionEnabled : base.motionEnabled,
-    motionStrength: Number(
-      clampNumber(
-        partial.motionStrength ?? base.motionStrength,
-        SETTINGS_LIMITS.motionStrength.min,
-        SETTINGS_LIMITS.motionStrength.max,
-        base.motionStrength,
-      ).toFixed(2),
-    ),
     motionRadius: Math.round(
       clampNumber(
         partial.motionRadius ?? base.motionRadius,

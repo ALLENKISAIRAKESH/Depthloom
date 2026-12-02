@@ -1,23 +1,32 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArtworkStage } from "../components/ArtworkStage";
-import { ControlRail } from "../components/ControlRail";
-import { TopBar } from "../components/TopBar";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent,
+} from "react";
+import { StudioDrawer, type GalleryItem } from "../components/StudioDrawer";
 import {
   createAudioFileSession,
   createMicrophoneSession,
   type AudioReactiveSession,
 } from "../features/audio/audioReactive";
 import {
-  createCameraParallaxSession,
-  type CameraParallaxSession,
-} from "../features/camera/cameraParallax";
-import {
   estimateLocalAiDepth,
+  resolveDepthGrid,
   type DepthInferenceResult,
   type DepthModelStatus,
 } from "../features/depth/depthProvider";
-import { decodeImageFile } from "../features/image/decodeImage";
+import { decodeImageFile, decodeVideoFile, type DecodedVideo } from "../features/image/decodeImage";
 import { BUILT_IN_SAMPLES } from "../features/image/samples";
+import { createAnimationController, type AnimationController } from "../features/interaction/animationLoop";
+import {
+  createPointerFieldState,
+  releasePointerTarget,
+  stepPointerField,
+  updatePointerTarget,
+} from "../features/interaction/pointerField";
 import {
   CURATED_PRESETS,
   parseSettingsJson,
@@ -25,52 +34,92 @@ import {
 } from "../features/presets/presets";
 import { exportArtworkPng } from "../features/renderer/exportPng";
 import { recordCanvasWebm } from "../features/renderer/exportVideo";
+import {
+  buildKineticScene,
+  buildStreamingKineticScene,
+  computeViewportLayout,
+  renderKineticFrame,
+  spawnRippleWave,
+  updateStreamingSceneFromVideo,
+  type KineticScene,
+} from "../features/renderer/kineticEngine";
+import { sampleImageToGrid } from "../features/renderer/sampleImage";
 import { DEFAULT_SETTINGS, sanitizeSettings } from "../features/renderer/settings";
-import type { DecodedImage, ExportScale, RendererSettings } from "../features/renderer/types";
+import type {
+  DecodedImage,
+  RendererSettings,
+  RippleWave,
+  SourceMode,
+} from "../features/renderer/types";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 
 export function App() {
   const reducedMotion = useReducedMotion();
 
-  const [image, setImage] = useState<DecodedImage | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const scratchCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const depthScratchRef = useRef<HTMLCanvasElement | null>(null);
+  const streamScratchRef = useRef<HTMLCanvasElement | null>(null);
+
+  const sceneRef = useRef<KineticScene | null>(null);
+  const wavesRef = useRef<RippleWave[]>([]);
+  const pointerRef = useRef(createPointerFieldState());
+  const loopRef = useRef<AnimationController | null>(null);
+  const pointerDownRef = useRef(false);
+  const lastDragRef = useRef({ time: 0, x: 0, y: 0 });
+
+  const [sourceMode, setSourceMode] = useState<SourceMode>("none");
+  const [gallery, setGallery] = useState<GalleryItem[]>([]);
+  const [activeImageIndex, setActiveImageIndex] = useState(-1);
   const [depthImage, setDepthImage] = useState<DecodedImage | null>(null);
   const [aiInference, setAiInference] = useState<DepthInferenceResult | null>(null);
   const [depthModelStatus, setDepthModelStatus] = useState<DepthModelStatus>("idle");
   const [depthModelMessage, setDepthModelMessage] = useState("");
   const [audioSession, setAudioSession] = useState<AudioReactiveSession | null>(null);
   const [audioPlaying, setAudioPlaying] = useState(false);
-  const [cameraSession, setCameraSession] = useState<CameraParallaxSession | null>(null);
 
   const [settings, setSettings] = useState<RendererSettings>(DEFAULT_SETTINGS);
-  const [activePresetId, setActivePresetId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [activePresetId, setActivePresetId] = useState<string | null>("kinetic-portrait");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [uiHidden, setUiHidden] = useState(false);
+  const [toast, setToast] = useState("");
   const [exporting, setExporting] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [error, setError] = useState("");
-  const [statusMessage, setStatusMessage] = useState("");
 
-  const imageRef = useRef<DecodedImage | null>(null);
+  const galleryRef = useRef<GalleryItem[]>([]);
+  galleryRef.current = gallery;
+  const activeVideoRef = useRef<DecodedVideo | null>(null);
+  const webcamRef = useRef<{ video: HTMLVideoElement; stream: MediaStream } | null>(null);
   const depthImageRef = useRef<DecodedImage | null>(null);
   const audioRef = useRef<AudioReactiveSession | null>(null);
-  const cameraRef = useRef<CameraParallaxSession | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const replaceImage = useCallback((next: DecodedImage | null) => {
-    if (imageRef.current) {
-      imageRef.current.cleanup();
-    }
-    imageRef.current = next;
-    setImage(next);
-    setAiInference(null);
-    setDepthModelStatus("idle");
-    setDepthModelMessage("");
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const sourceModeRef = useRef(sourceMode);
+  sourceModeRef.current = sourceMode;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(""), 2600);
   }, []);
 
-  const replaceDepthImage = useCallback((next: DecodedImage | null) => {
-    if (depthImageRef.current) {
-      depthImageRef.current.cleanup();
+  const stopVideoAndWebcam = useCallback(() => {
+    if (webcamRef.current) {
+      webcamRef.current.stream.getTracks().forEach((t) => t.stop());
+      webcamRef.current.video.pause();
+      webcamRef.current.video.srcObject = null;
+      webcamRef.current = null;
     }
-    depthImageRef.current = next;
-    setDepthImage(next);
+    if (activeVideoRef.current) {
+      activeVideoRef.current.cleanup();
+      activeVideoRef.current = null;
+    }
   }, []);
 
   const stopAudio = useCallback(() => {
@@ -82,196 +131,370 @@ export function App() {
     setAudioPlaying(false);
   }, []);
 
-  const stopCamera = useCallback(() => {
-    if (cameraRef.current) {
-      cameraRef.current.stop();
-      cameraRef.current = null;
-    }
-    setCameraSession(null);
-  }, []);
-
   useEffect(() => {
     return () => {
-      imageRef.current?.cleanup();
+      stopVideoAndWebcam();
+      stopAudio();
+      galleryRef.current.forEach((item) => item.decoded.cleanup());
       depthImageRef.current?.cleanup();
-      audioRef.current?.stop();
-      cameraRef.current?.stop();
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    };
+  }, [stopVideoAndWebcam, stopAudio]);
+
+  const rebuildScene = useCallback(
+    (animateIntro: boolean) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+      if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
+        canvas.width = Math.round(vw * dpr);
+        canvas.height = Math.round(vh * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      const mode = sourceModeRef.current;
+      const currentSettings = settingsRef.current;
+
+      if (mode === "image") {
+        const item = galleryRef.current[activeImageIndex];
+        if (!item) return;
+        const decoded = item.decoded;
+        const metrics = computeViewportLayout(decoded.width, decoded.height, vw, vh, currentSettings);
+
+        if (!scratchCanvasRef.current) {
+          scratchCanvasRef.current = document.createElement("canvas");
+        }
+        const sampled = sampleImageToGrid(
+          decoded,
+          metrics,
+          currentSettings.fitMode,
+          scratchCanvasRef.current,
+        );
+        if (!sampled) return;
+
+        let customDepthPixels: Uint8ClampedArray | null = null;
+        if (currentSettings.depthMode === "custom" && depthImageRef.current) {
+          if (!depthScratchRef.current) {
+            depthScratchRef.current = document.createElement("canvas");
+          }
+          const depthSample = sampleImageToGrid(
+            depthImageRef.current,
+            metrics,
+            currentSettings.fitMode,
+            depthScratchRef.current,
+          );
+          customDepthPixels = depthSample?.pixels ?? null;
+        }
+
+        const depth = resolveDepthGrid({
+          sampled,
+          mode: currentSettings.depthMode,
+          bandCount: currentSettings.depthBands,
+          invert: currentSettings.depthInvert,
+          customPixels: customDepthPixels,
+          aiInference,
+        });
+
+        sceneRef.current = buildKineticScene(
+          sampled,
+          metrics,
+          depth,
+          currentSettings,
+          animateIntro,
+        );
+        return;
+      }
+
+      if (mode === "video" || mode === "webcam") {
+        const video =
+          mode === "webcam" ? webcamRef.current?.video : activeVideoRef.current?.video;
+        if (!video) return;
+        const srcW = video.videoWidth || 640;
+        const srcH = video.videoHeight || 480;
+        const metrics = computeViewportLayout(srcW, srcH, vw, vh, currentSettings);
+        if (!streamScratchRef.current) {
+          streamScratchRef.current = document.createElement("canvas");
+        }
+        streamScratchRef.current.width = metrics.columns;
+        streamScratchRef.current.height = metrics.rows;
+        sceneRef.current = buildStreamingKineticScene(metrics, animateIntro);
+        return;
+      }
+
+      sceneRef.current = null;
+    },
+    [activeImageIndex, aiInference],
+  );
+
+  // Rebuild scene on resize or geometry/color/depth setting changes
+  useEffect(() => {
+    rebuildScene(false);
+    const onResize = () => rebuildScene(false);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [
+    sourceMode,
+    activeImageIndex,
+    depthImage,
+    aiInference,
+    settings.fontSize,
+    settings.colorBoost,
+    settings.cutoff,
+    settings.glyphSet,
+    settings.customRamp,
+    settings.contrast,
+    settings.brightness,
+    settings.invert,
+    settings.fitMode,
+    settings.depthMode,
+    settings.depthBands,
+    settings.depthInvert,
+    rebuildScene,
+  ]);
+
+  // Continuous kinetic rAF loop
+  useEffect(() => {
+    const controller = createAnimationController((nowMs, dtSeconds) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return true;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return true;
+
+      stepPointerField(pointerRef.current, dtSeconds);
+
+      const mode = sourceModeRef.current;
+      const currentSettings = settingsRef.current;
+      const scene = sceneRef.current;
+
+      if (!scene || mode === "none") {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+        return true;
+      }
+
+      if ((mode === "video" || mode === "webcam") && streamScratchRef.current) {
+        const video =
+          mode === "webcam" ? webcamRef.current?.video : activeVideoRef.current?.video;
+        const scratchCtx = streamScratchRef.current.getContext("2d", {
+          willReadFrequently: true,
+        });
+        if (video && scratchCtx) {
+          updateStreamingSceneFromVideo(
+            scene,
+            video,
+            scratchCtx,
+            mode === "webcam",
+            currentSettings,
+          );
+        }
+      }
+
+      wavesRef.current = renderKineticFrame(
+        ctx,
+        scene,
+        wavesRef.current,
+        pointerRef.current,
+        currentSettings,
+        {
+          nowMs,
+          reducedMotion: reducedMotionRef.current,
+          bandCount: currentSettings.depthBands,
+          audioBands: audioRef.current?.sample(),
+        },
+      );
+
+      return true;
+    });
+
+    loopRef.current = controller;
+    controller.start();
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") controller.stop();
+      else controller.start();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      controller.stop();
+      loopRef.current = null;
     };
   }, []);
 
-  const handleSelectFile = useCallback(
-    async (file: File) => {
-      setLoading(true);
-      setError("");
-      setStatusMessage("Decoding image locally…");
+  const selectGalleryIndex = useCallback(
+    (index: number, animateIntro = true) => {
+      if (index < 0 || index >= galleryRef.current.length) return;
+      stopVideoAndWebcam();
+      setActiveImageIndex(index);
+      setSourceMode("image");
+      setAiInference(null);
+      setDepthModelStatus("idle");
+      setDepthModelMessage("");
+      wavesRef.current = [];
+      sourceModeRef.current = "image";
+      setTimeout(() => rebuildScene(animateIntro), 0);
+    },
+    [stopVideoAndWebcam, rebuildScene],
+  );
+
+  const handleImageFiles = useCallback(
+    async (files: FileList | File[] | null) => {
+      const list = Array.from(files ?? []).filter(Boolean);
+      if (list.length === 0) return;
       try {
-        const decoded = await decodeImageFile(file);
-        replaceImage(decoded);
-        setStatusMessage(`Loaded ${decoded.name} (${decoded.width} by ${decoded.height}).`);
+        const decodedList = await Promise.all(list.map((file) => decodeImageFile(file)));
+        stopVideoAndWebcam();
+        setGallery((prev) => {
+          const next = [
+            ...prev,
+            ...decodedList.map((decoded, idx) => ({
+              id: `${Date.now()}-${idx}-${decoded.name}`,
+              decoded,
+            })),
+          ];
+          const targetIdx = next.length - 1;
+          setActiveImageIndex(targetIdx);
+          setSourceMode("image");
+          sourceModeRef.current = "image";
+          wavesRef.current = [];
+          setAiInference(null);
+          setDepthModelStatus("idle");
+          setDepthModelMessage("");
+          galleryRef.current = next;
+          setTimeout(() => rebuildScene(true), 0);
+          showToast(
+            next.length > 1
+              ? `${next.length} images loaded — use ← / → to switch`
+              : "Image loaded — click anywhere for waves",
+          );
+          return next;
+        });
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "This image could not be opened. Try another file.";
-        setError(message);
-        setStatusMessage(message);
-      } finally {
-        setLoading(false);
+        showToast(
+          err instanceof Error ? err.message : "This image could not be opened.",
+        );
       }
     },
-    [replaceImage],
+    [stopVideoAndWebcam, rebuildScene, showToast],
   );
 
   const handleSelectSample = useCallback(
     (sampleId: string) => {
       const sample = BUILT_IN_SAMPLES.find((item) => item.id === sampleId);
       if (!sample) return;
-      setError("");
+      stopVideoAndWebcam();
       const decoded = sample.render();
-      replaceImage(decoded);
-      setStatusMessage(`Loaded sample ${sample.label}.`);
+      setGallery((prev) => {
+        const next = [...prev, { id: `${Date.now()}-${sample.id}`, decoded }];
+        const targetIdx = next.length - 1;
+        setActiveImageIndex(targetIdx);
+        setSourceMode("image");
+        sourceModeRef.current = "image";
+        wavesRef.current = [];
+        setAiInference(null);
+        galleryRef.current = next;
+        setTimeout(() => rebuildScene(true), 0);
+        return next;
+      });
+      showToast(`${sample.label} loaded — click or drag for waves`);
     },
-    [replaceImage],
+    [stopVideoAndWebcam, rebuildScene, showToast],
   );
 
-  const handleClearImage = useCallback(() => {
-    replaceImage(null);
-    stopAudio();
-    stopCamera();
-    setError("");
-    setStatusMessage("Artwork cleared.");
-  }, [replaceImage, stopAudio, stopCamera]);
-
-  const handleSelectDepthMap = useCallback(
-    async (file: File) => {
-      setError("");
+  const handleVideoFile = useCallback(
+    async (file?: File) => {
+      if (!file) return;
       try {
-        const decoded = await decodeImageFile(file);
-        replaceDepthImage(decoded);
-        setSettings((prev) => sanitizeSettings({ ...prev, depthMode: "custom" }));
-        setStatusMessage(`Loaded custom depth map ${decoded.name}.`);
+        const decoded = await decodeVideoFile(file);
+        stopVideoAndWebcam();
+        activeVideoRef.current = decoded;
+        setSourceMode("video");
+        sourceModeRef.current = "video";
+        wavesRef.current = [];
+        rebuildScene(true);
+        showToast("Live video loaded — click anywhere for waves");
       } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Could not load depth map image.";
-        setError(message);
+        showToast(err instanceof Error ? err.message : "Video could not be loaded.");
       }
     },
-    [replaceDepthImage],
+    [stopVideoAndWebcam, rebuildScene, showToast],
   );
 
-  const handleClearDepthMap = useCallback(() => {
-    replaceDepthImage(null);
-    setStatusMessage("Custom depth map removed; using simulated depth.");
-  }, [replaceDepthImage]);
-
-  const handleRunLocalAiDepth = useCallback(async () => {
-    if (!image) return;
-    setError("");
-    setDepthModelStatus("loading");
-    setDepthModelMessage("Preparing local depth estimation…");
-    try {
-      const result = await estimateLocalAiDepth(
-        image.source,
-        image.width,
-        image.height,
-        (label) => setDepthModelMessage(label),
-      );
-      setAiInference(result);
-      setDepthModelStatus("ready");
-      setDepthModelMessage(`Estimated ${result.width}×${result.height} relative depth map.`);
-      setSettings((prev) => sanitizeSettings({ ...prev, depthMode: "ai" }));
-      setStatusMessage("Local AI depth estimation ready.");
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : "Local AI depth failed to load; falling back to simulated depth.";
-      setDepthModelStatus("error");
-      setDepthModelMessage("Unavailable — using simulated depth fallback.");
-      setError(msg);
-    }
-  }, [image]);
-
-  const handleSelectAudioFile = useCallback(
-    async (file: File) => {
-      setError("");
-      stopAudio();
-      try {
-        const session = await createAudioFileSession(file);
-        audioRef.current = session;
-        setAudioSession(session);
-        setAudioPlaying(true);
-        setStatusMessage(`Audio reactive mode active (${session.sourceLabel}).`);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Could not start audio reactivity.");
+  const toggleWebcam = useCallback(async () => {
+    if (sourceModeRef.current === "webcam") {
+      stopVideoAndWebcam();
+      if (galleryRef.current.length > 0 && activeImageIndex >= 0) {
+        setSourceMode("image");
+        sourceModeRef.current = "image";
+        rebuildScene(false);
+        showToast("Switched back to image");
+      } else {
+        setSourceMode("none");
+        sourceModeRef.current = "none";
+        sceneRef.current = null;
+        showToast("Camera stopped");
       }
-    },
-    [stopAudio],
-  );
-
-  const handleStartMicAudio = useCallback(async () => {
-    setError("");
-    stopAudio();
-    try {
-      const session = await createMicrophoneSession();
-      audioRef.current = session;
-      setAudioSession(session);
-      setAudioPlaying(true);
-      setStatusMessage("Live microphone reactivity active.");
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Microphone access was denied or unavailable.",
-      );
-    }
-  }, [stopAudio]);
-
-  const handleToggleAudioPlay = useCallback(async () => {
-    if (!audioRef.current?.togglePlay) return;
-    const playing = await audioRef.current.togglePlay();
-    setAudioPlaying(playing);
-  }, []);
-
-  const handleToggleCamera = useCallback(async () => {
-    setError("");
-    if (cameraRef.current) {
-      stopCamera();
-      setStatusMessage("Camera tilt disabled.");
       return;
     }
-    try {
-      const session = await createCameraParallaxSession();
-      cameraRef.current = session;
-      setCameraSession(session);
-      setStatusMessage("Camera parallax active (local processing only).");
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Camera permission was denied or unavailable.",
-      );
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      showToast("Webcam access is not supported in this browser.");
+      return;
     }
-  }, [stopCamera]);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false,
+      });
+      stopVideoAndWebcam();
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+      await new Promise<void>((resolve) => {
+        video.onloadedmetadata = () => resolve();
+      });
+      await video.play();
+      webcamRef.current = { video, stream };
+      setSourceMode("webcam");
+      sourceModeRef.current = "webcam";
+      wavesRef.current = [];
+      rebuildScene(true);
+      showToast("Live webcam active — click anywhere for waves");
+    } catch {
+      showToast("Camera access denied or unavailable");
+    }
+  }, [activeImageIndex, stopVideoAndWebcam, rebuildScene, showToast]);
 
   const handleUpdateSettings = useCallback((patch: Partial<RendererSettings>) => {
     setActivePresetId(null);
     setSettings((prev) => sanitizeSettings({ ...prev, ...patch }));
   }, []);
 
-  const handleApplyPreset = useCallback((presetId: string) => {
-    const preset = CURATED_PRESETS.find((item) => item.id === presetId);
-    if (!preset) return;
-    setActivePresetId(preset.id);
-    setSettings((prev) => sanitizeSettings({ ...prev, ...preset.settings }));
-    setError("");
-    setStatusMessage(`Applied preset ${preset.name}.`);
-  }, []);
+  const handleApplyPreset = useCallback(
+    (presetId: string) => {
+      const preset = CURATED_PRESETS.find((item) => item.id === presetId);
+      if (!preset) return;
+      setActivePresetId(preset.id);
+      setSettings((prev) => sanitizeSettings({ ...prev, ...preset.settings }));
+      showToast(`Preset: ${preset.name}`);
+    },
+    [showToast],
+  );
 
   const handleReset = useCallback(() => {
-    setActivePresetId(null);
+    setActivePresetId("kinetic-portrait");
     setSettings(DEFAULT_SETTINGS);
-    setError("");
-    setStatusMessage("Restored default studio settings.");
-  }, []);
+    showToast("Default settings restored");
+  }, [showToast]);
 
   const handleSaveJson = useCallback(() => {
     const json = serializeSettingsJson(settings);
@@ -282,151 +505,427 @@ export function App() {
     link.download = "depthloom-preset.json";
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatusMessage("Saved preset JSON.");
-  }, [settings]);
+    showToast("Preset JSON saved");
+  }, [settings, showToast]);
 
-  const handleLoadJson = useCallback(async (file: File) => {
-    setError("");
+  const handleLoadJson = useCallback(
+    async (file: File) => {
+      try {
+        const loaded = parseSettingsJson(await file.text());
+        setActivePresetId(null);
+        setSettings(loaded);
+        showToast(`Loaded ${file.name}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Invalid preset JSON");
+      }
+    },
+    [showToast],
+  );
+
+  const handleSelectDepthMap = useCallback(
+    async (file: File) => {
+      try {
+        const decoded = await decodeImageFile(file);
+        depthImageRef.current?.cleanup();
+        depthImageRef.current = decoded;
+        setDepthImage(decoded);
+        setSettings((prev) => sanitizeSettings({ ...prev, depthMode: "custom" }));
+        showToast(`Loaded depth map ${decoded.name}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Could not open depth map");
+      }
+    },
+    [showToast],
+  );
+
+  const handleClearDepthMap = useCallback(() => {
+    depthImageRef.current?.cleanup();
+    depthImageRef.current = null;
+    setDepthImage(null);
+    showToast("Depth map removed");
+  }, [showToast]);
+
+  const handleRunLocalAiDepth = useCallback(async () => {
+    const item = galleryRef.current[activeImageIndex];
+    if (!item) return;
+    setDepthModelStatus("loading");
+    setDepthModelMessage("Loading browser ONNX model…");
     try {
-      const text = await file.text();
-      const loaded = parseSettingsJson(text);
-      setActivePresetId(null);
-      setSettings(loaded);
-      setStatusMessage(`Loaded preset settings from ${file.name}.`);
+      const result = await estimateLocalAiDepth(
+        item.decoded.source,
+        item.decoded.width,
+        item.decoded.height,
+        (msg) => setDepthModelMessage(msg),
+      );
+      setAiInference(result);
+      setDepthModelStatus("ready");
+      setDepthModelMessage(`Depth map ${result.width}×${result.height} ready`);
+      setSettings((prev) => sanitizeSettings({ ...prev, depthMode: "ai" }));
+      showToast("Local AI depth applied");
+    } catch {
+      setDepthModelStatus("error");
+      setDepthModelMessage("Offline/unavailable — using simulated depth");
+      showToast("AI depth unavailable; using simulated depth");
+    }
+  }, [activeImageIndex, showToast]);
+
+  const handleSelectAudioFile = useCallback(
+    async (file: File) => {
+      stopAudio();
+      try {
+        const session = await createAudioFileSession(file);
+        audioRef.current = session;
+        setAudioSession(session);
+        setAudioPlaying(true);
+        showToast(`Audio reactive: ${session.sourceLabel}`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Audio failed to start");
+      }
+    },
+    [stopAudio, showToast],
+  );
+
+  const handleStartMicAudio = useCallback(async () => {
+    stopAudio();
+    try {
+      const session = await createMicrophoneSession();
+      audioRef.current = session;
+      setAudioSession(session);
+      setAudioPlaying(true);
+      showToast("Live microphone modulation active");
+    } catch {
+      showToast("Microphone access denied or unavailable");
+    }
+  }, [stopAudio, showToast]);
+
+  const handleToggleAudioPlay = useCallback(async () => {
+    if (!audioRef.current?.togglePlay) return;
+    setAudioPlaying(await audioRef.current.togglePlay());
+  }, []);
+
+  const handleExportPng = useCallback(async () => {
+    const item = galleryRef.current[activeImageIndex];
+    if (!item || sourceModeRef.current !== "image") {
+      showToast("Load an image to export PNG");
+      return;
+    }
+    setExporting(true);
+    try {
+      const res = await exportArtworkPng({
+        image: item.decoded,
+        depthImage: depthImageRef.current,
+        aiInference,
+        stageWidth: window.innerWidth,
+        stageHeight: window.innerHeight,
+        settings,
+      });
+      showToast(`Exported ${res.filename} (${res.width}×${res.height})`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Could not read preset JSON.";
-      setError(message);
+      showToast(err instanceof Error ? err.message : "PNG export failed");
+    } finally {
+      setExporting(false);
+    }
+  }, [activeImageIndex, aiInference, settings, showToast]);
+
+  const handleRecordWebm = useCallback(async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || sourceModeRef.current === "none") return;
+    setRecording(true);
+    showToast("Recording 4s WebM loop…");
+    try {
+      const name = galleryRef.current[activeImageIndex]?.decoded.name ?? "depthloom-live";
+      const res = await recordCanvasWebm({ canvas, imageName: name });
+      showToast(`Saved ${res.filename}`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "WebM recording unsupported");
+    } finally {
+      setRecording(false);
+    }
+  }, [activeImageIndex, showToast]);
+
+  const openImagePicker = useCallback(() => {
+    if (imageInputRef.current) {
+      imageInputRef.current.value = "";
+      imageInputRef.current.click();
     }
   }, []);
 
-  const handleExportPng = useCallback(
-    async (stageWidth: number, stageHeight: number) => {
-      if (!image) return;
-      setExporting(true);
-      setError("");
-      setStatusMessage("Exporting PNG artwork…");
-      try {
-        const result = await exportArtworkPng({
-          image,
-          depthImage,
-          aiInference,
-          stageWidth,
-          stageHeight,
-          settings,
-        });
-        setStatusMessage(`Exported ${result.filename} (${result.width}×${result.height}).`);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : "Export failed. Please try again.";
-        setError(message);
-        setStatusMessage(message);
-      } finally {
-        setExporting(false);
-      }
-    },
-    [image, depthImage, aiInference, settings],
-  );
-
-  const handleRecordWebm = useCallback(
-    async (canvas: HTMLCanvasElement) => {
-      if (!image) return;
-      setRecording(true);
-      setError("");
-      setStatusMessage("Recording 4-second WebM loop…");
-      try {
-        const result = await recordCanvasWebm({
-          canvas,
-          imageName: image.name,
-        });
-        setStatusMessage(`Recorded ${result.filename}.`);
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "WebM recording is not supported here.";
-        setError(message);
-        setStatusMessage(message);
-      } finally {
-        setRecording(false);
-      }
-    },
-    [image],
-  );
-
-  const handleExportScaleChange = useCallback((scale: ExportScale) => {
-    setSettings((prev) => sanitizeSettings({ ...prev, exportScale: scale }));
+  const openVideoPicker = useCallback(() => {
+    if (videoInputRef.current) {
+      videoInputRef.current.value = "";
+      videoInputRef.current.click();
+    }
   }, []);
 
+  // Global keyboard shortcuts & pointer release
+  useEffect(() => {
+    const onPointerUp = () => {
+      pointerDownRef.current = false;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+
+      const key = event.key.toLowerCase();
+      if (event.code === "Space" && sourceModeRef.current !== "none") {
+        event.preventDefault();
+        rebuildScene(true);
+      } else if (key === "i") {
+        openImagePicker();
+      } else if (key === "h") {
+        setUiHidden((prev) => {
+          const next = !prev;
+          if (next) setDrawerOpen(false);
+          return next;
+        });
+      } else if (key === "s") {
+        setUiHidden(false);
+        setDrawerOpen((prev) => !prev);
+      } else if (key === "c") {
+        void toggleWebcam();
+      } else if (event.key === "ArrowRight" && galleryRef.current.length > 1) {
+        selectGalleryIndex((activeImageIndex + 1) % galleryRef.current.length, true);
+      } else if (event.key === "ArrowLeft" && galleryRef.current.length > 1) {
+        selectGalleryIndex(
+          (activeImageIndex - 1 + galleryRef.current.length) % galleryRef.current.length,
+          true,
+        );
+      }
+    };
+
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeImageIndex, openImagePicker, rebuildScene, selectGalleryIndex, toggleWebcam]);
+
+  const handleCanvasPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    pointerDownRef.current = true;
+    lastDragRef.current = { time: performance.now(), x: event.clientX, y: event.clientY };
+    if (sourceMode !== "none" && settings.waveStrength > 0) {
+      spawnRippleWave(
+        wavesRef.current,
+        event.clientX,
+        event.clientY,
+        window.innerWidth,
+        window.innerHeight,
+        settings.waveStrength,
+      );
+    }
+  };
+
+  const handleCanvasPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
+    updatePointerTarget(
+      pointerRef.current,
+      event.clientX,
+      event.clientY,
+      window.innerWidth,
+      window.innerHeight,
+    );
+    if (!pointerDownRef.current || sourceMode === "none" || settings.waveStrength <= 0) return;
+    const now = performance.now();
+    const moved = Math.hypot(
+      event.clientX - lastDragRef.current.x,
+      event.clientY - lastDragRef.current.y,
+    );
+    if (now - lastDragRef.current.time > 110 && moved > 26) {
+      lastDragRef.current = { time: now, x: event.clientX, y: event.clientY };
+      spawnRippleWave(
+        wavesRef.current,
+        event.clientX,
+        event.clientY,
+        window.innerWidth,
+        window.innerHeight,
+        settings.waveStrength,
+      );
+    }
+  };
+
+  const handleCanvasPointerLeave = () => {
+    releasePointerTarget(pointerRef.current);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const files = Array.from(event.dataTransfer.files || []);
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (images.length > 0) {
+      void handleImageFiles(images);
+      return;
+    }
+    const video = files.find((f) => f.type.startsWith("video/"));
+    if (video) {
+      void handleVideoFile(video);
+    }
+  };
+
   return (
-    <main id="top" className="app-shell">
-      <TopBar />
+    <div
+      className="studio-viewport"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+    >
+      <canvas
+        ref={canvasRef}
+        id="canvas"
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerLeave={handleCanvasPointerLeave}
+        aria-label="Interactive depth-aware kinetic glyph canvas"
+      />
 
-      <section className="intro">
-        <div className="eyebrow">
-          DEPTH-AWARE GLYPH STUDIO <span>—</span> LOCAL FIRST
+      {/* Fullscreen Empty State */}
+      <div id="emptyState" className={sourceMode !== "none" ? "hidden" : ""}>
+        <div className="hero-badge">
+          <span className="mint-dot" aria-hidden="true" /> DEPTHLOOM &mdash; WEAVE IMAGES INTO
+          DIMENSIONS
         </div>
-        <h1>
-          Weave images into <em>dimensions.</em>
-        </h1>
-        <p>
-          Transform pixels into layered typographic compositions with depth parallax, curated
-          palettes, audio/camera modulation, and PNG or WebM export.
+        <h1>Live Depth-Aware ASCII Studio</h1>
+        <p>Drop a photo or video anywhere, or choose an option below</p>
+        <div className="empty-actions">
+          <button type="button" className="hero-btn" onClick={openImagePicker}>
+            + Add Image
+          </button>
+          <button type="button" className="hero-btn secondary" onClick={() => void toggleWebcam()}>
+            Live Webcam
+          </button>
+          <button type="button" className="hero-btn secondary" onClick={openVideoPicker}>
+            Add Video
+          </button>
+        </div>
+        <div className="sample-pills" aria-label="Built-in starter studies">
+          {BUILT_IN_SAMPLES.map((sample) => (
+            <button
+              key={sample.id}
+              type="button"
+              className="sample-pill"
+              onClick={() => handleSelectSample(sample.id)}
+              title={sample.description}
+            >
+              {sample.label}
+            </button>
+          ))}
+        </div>
+        <p className="shortcut-caption">
+          Click/drag for waves &bull; Space to replay &bull; H to hide UI &bull; S settings
         </p>
-      </section>
+      </div>
 
-      <section className="workspace">
-        <ArtworkStage
-          image={image}
-          depthImage={depthImage}
-          aiInference={aiInference}
-          audioSession={audioSession}
-          cameraSession={cameraSession}
-          settings={settings}
-          reducedMotion={reducedMotion}
-          loading={loading}
-          exporting={exporting}
-          recording={recording}
-          error={error}
-          statusMessage={statusMessage}
-          onSelectFile={handleSelectFile}
-          onSelectSample={handleSelectSample}
-          onClearImage={handleClearImage}
-          onExportPng={handleExportPng}
-          onRecordWebm={handleRecordWebm}
-          onExportScaleChange={handleExportScaleChange}
-        />
+      {/* Floating Toast Notification */}
+      <div id="toast" className={toast ? "show" : ""} role="status" aria-live="polite">
+        {toast}
+      </div>
 
-        <ControlRail
-          settings={settings}
-          activePresetId={activePresetId}
-          reducedMotion={reducedMotion}
-          hasImage={Boolean(image)}
-          depthImage={depthImage}
-          depthModelStatus={depthModelStatus}
-          depthModelMessage={depthModelMessage}
-          audioSession={audioSession}
-          audioPlaying={audioPlaying}
-          cameraSession={cameraSession}
-          onUpdate={handleUpdateSettings}
-          onApplyPreset={handleApplyPreset}
-          onReset={handleReset}
-          onSaveJson={handleSaveJson}
-          onLoadJson={handleLoadJson}
-          onSelectDepthMap={handleSelectDepthMap}
-          onClearDepthMap={handleClearDepthMap}
-          onRunLocalAiDepth={handleRunLocalAiDepth}
-          onSelectAudioFile={handleSelectAudioFile}
-          onStartMicAudio={handleStartMicAudio}
-          onToggleAudioPlay={handleToggleAudioPlay}
-          onStopAudio={stopAudio}
-          onToggleCamera={handleToggleCamera}
-        />
-      </section>
+      {/* Floating Glass Control Drawer */}
+      <StudioDrawer
+        open={drawerOpen && !uiHidden}
+        sourceMode={sourceMode}
+        gallery={gallery}
+        activeImageIndex={activeImageIndex}
+        settings={settings}
+        activePresetId={activePresetId}
+        reducedMotion={reducedMotion}
+        depthImage={depthImage}
+        depthModelStatus={depthModelStatus}
+        depthModelMessage={depthModelMessage}
+        audioSession={audioSession}
+        audioPlaying={audioPlaying}
+        exporting={exporting}
+        recording={recording}
+        onOpenImagePicker={openImagePicker}
+        onOpenVideoPicker={openVideoPicker}
+        onSelectGalleryIndex={(idx) => selectGalleryIndex(idx, true)}
+        onUpdate={handleUpdateSettings}
+        onApplyPreset={handleApplyPreset}
+        onReset={handleReset}
+        onSaveJson={handleSaveJson}
+        onLoadJson={handleLoadJson}
+        onSelectDepthMap={handleSelectDepthMap}
+        onClearDepthMap={handleClearDepthMap}
+        onRunLocalAiDepth={handleRunLocalAiDepth}
+        onSelectAudioFile={handleSelectAudioFile}
+        onStartMicAudio={handleStartMicAudio}
+        onToggleAudioPlay={handleToggleAudioPlay}
+        onStopAudio={stopAudio}
+        onReplayIntro={() => rebuildScene(true)}
+        onToggleHideUi={() => {
+          setUiHidden(true);
+          setDrawerOpen(false);
+        }}
+        onExportPng={handleExportPng}
+        onRecordWebm={handleRecordWebm}
+      />
 
-      <footer className="page-footer">
-        <span>AN IMAGE IS A WORLD WAITING TO BE REARRANGED.</span>
-        <span>
-          100% CLIENT-SIDE PROCESSING <span className="footer-star">✳</span>
-        </span>
-      </footer>
-    </main>
+      {/* Minimal Bottom-Right Corner Dock */}
+      <div id="cornerControls" className={uiHidden ? "hidden" : ""}>
+        <button
+          type="button"
+          id="camBtn"
+          className={`icon-btn small ${sourceMode === "webcam" ? "active" : ""}`}
+          title="Toggle Live Webcam (C)"
+          aria-label="Toggle Live Webcam"
+          onClick={() => void toggleWebcam()}
+        >
+          &#128247;
+        </button>
+        <button
+          type="button"
+          id="quickExportBtn"
+          className="icon-btn small"
+          title="Export PNG"
+          aria-label="Export PNG"
+          disabled={sourceMode !== "image" || exporting}
+          onClick={() => void handleExportPng()}
+        >
+          &#8681;
+        </button>
+        <button
+          type="button"
+          id="settingsToggle"
+          className={`icon-btn small ${drawerOpen ? "active" : ""}`}
+          title="Settings (S)"
+          aria-label="Toggle Studio Settings"
+          onClick={() => setDrawerOpen((prev) => !prev)}
+        >
+          &#9881;
+        </button>
+        <button
+          type="button"
+          id="uploadBtn"
+          className="icon-btn"
+          title="Add Image (I)"
+          aria-label="Add Image"
+          onClick={openImagePicker}
+        >
+          +
+        </button>
+      </div>
+
+      {/* Dedicated Image & Video File Pickers */}
+      <input
+        ref={imageInputRef}
+        id="imageInput"
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        multiple
+        hidden
+        aria-label="Upload source image"
+        onChange={(e) => void handleImageFiles(e.target.files)}
+      />
+      <input
+        ref={videoInputRef}
+        id="videoInput"
+        type="file"
+        accept="video/*"
+        hidden
+        aria-label="Upload local video"
+        onChange={(e) => void handleVideoFile(e.target.files?.[0])}
+      />
+    </div>
   );
 }
 

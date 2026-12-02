@@ -1,17 +1,24 @@
-export type GlyphSetId = "standard" | "blocks" | "minimal" | "dots" | "custom";
+export type GlyphSetId = "tiers" | "standard" | "blocks" | "minimal" | "dots" | "custom";
 
 export type PaletteId = "original" | "mint" | "amber" | "ice" | "mono";
 
 export type FitMode = "contain" | "cover";
 
-export type BackgroundMode = "darkroom" | "charcoal" | "transparent";
+export type BackgroundMode = "void" | "darkroom" | "transparent";
 
 export type DepthMode = "off" | "simulated" | "custom" | "ai";
 
 export type ExportScale = 1 | 2 | 3;
 
+export type SourceMode = "none" | "image" | "video" | "webcam";
+
 export interface RendererSettings {
-  columns: number;
+  fontSize: number;
+  liveShimmer: number;
+  liveFlow: number;
+  waveStrength: number;
+  colorBoost: number;
+  cutoff: number;
   glyphSet: GlyphSetId;
   customRamp: string;
   contrast: number;
@@ -26,7 +33,6 @@ export interface RendererSettings {
   depthBands: number;
   depthPreview: boolean;
   motionEnabled: boolean;
-  motionStrength: number;
   motionRadius: number;
   exportScale: ExportScale;
 }
@@ -36,6 +42,7 @@ export interface DecodedImage {
   width: number;
   height: number;
   name: string;
+  previewUrl: string;
   cleanup: () => void;
 }
 
@@ -44,6 +51,10 @@ export interface GridMetrics {
   rows: number;
   cellW: number;
   cellH: number;
+  offsetX: number;
+  offsetY: number;
+  renderW: number;
+  renderH: number;
   width: number;
   height: number;
 }
@@ -55,37 +66,39 @@ export interface SampledGrid {
   cellH: number;
   width: number;
   height: number;
-  /** Interleaved RGBA bytes of length columns * rows * 4. */
   pixels: Uint8ClampedArray;
-  /** Precomputed source luminance [0..1] per cell (length columns * rows). */
   luminance: Float32Array;
-  /** Normalized alpha [0..1] per cell (length columns * rows). */
   alpha: Float32Array;
 }
 
 export interface DepthGrid {
   columns: number;
   rows: number;
-  /** Normalized depth [0..1] where 1 is nearest foreground. */
   values: Float32Array;
-  /** Quantized band index [0..bands - 1]. */
   bands: Uint8Array;
   bandCount: number;
   mode: DepthMode;
 }
 
 export interface PointerFieldState {
-  /** Normalized pointer position in canvas CSS coordinates. */
   x: number;
   y: number;
-  /** Smoothed parallax offset in [-1..1] relative to canvas center. */
   parallaxX: number;
   parallaxY: number;
   targetParallaxX: number;
   targetParallaxY: number;
-  /** Active field intensity [0..1] for smooth attack and decay. */
   energy: number;
   active: boolean;
+}
+
+export interface RippleWave {
+  x: number;
+  y: number;
+  startTime: number;
+  speed: number;
+  band: number;
+  amplitude: number;
+  maxRadius: number;
 }
 
 export interface PresetDefinition {
