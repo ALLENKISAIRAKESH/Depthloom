@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+<title id="title">Depthloom mark</title><desc id="desc">Interwoven offset glyph-like lines forming a dimensional square.</desc>
+<rect width="256" height="256" rx="44" fill="#101416"/>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="13">
+<path d="M52 82 128 38 204 82 128 126Z" stroke="#D7F7E8"/>
+<path d="M52 126 128 170 204 126" stroke="#77E5B5"/>
+<path d="M52 170 128 214 204 170" stroke="#4BBEAA"/>
+<path d="M52 82v88m76-132v176m76-132v88" stroke="#D7F7E8" opacity=".65"/>
+</g></svg>

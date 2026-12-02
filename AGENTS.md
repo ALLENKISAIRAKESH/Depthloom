@@ -8,7 +8,7 @@ Depthloom is a browser-based creative studio for turning images into living typo
 
 The long-term differentiator is **depth-aware glyph art**: glyphs should form a readable image while gaining layered depth and restrained, user-driven motion. Do not reduce the product to a generic ASCII filter with decorative effects.
 
-The repository is currently documentation-first. Do not claim that planned capabilities are implemented. Update the README and this file as the project evolves.
+The repository implements the local-first Canvas 2D creative studio (image import, glyph rendering, depth-aware parallax, presets, audio/camera modulation, and PNG/WebM export). Keep documentation accurate as capabilities evolve.
 
 ## 2. Non-negotiable principles
 

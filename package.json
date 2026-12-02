@@ -7,7 +7,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit --pretty"
+    "typecheck": "tsc --noEmit --pretty",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e/verify-browser.mjs"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@^4.69.3"
   },
   "dependencies": {
     "react": "^19.1.1",
@@ -17,7 +22,10 @@
     "@types/react": "^19.1.10",
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^5.0.4",
+    "jsdom": "^29.1.1",
+    "playwright-core": "^1.65.2",
     "typescript": "~5.9.2",
-    "vite": "^7.1.7"
+    "vite": "^7.1.7",
+    "vitest": "^5.1.2"
   }
 }
