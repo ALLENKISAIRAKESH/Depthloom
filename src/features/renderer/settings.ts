@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS: RendererSettings = {
   depthBands: 4,
   depthPreview: false,
   motionEnabled: true,
-  motionRadius: 80,
+  motionRadius: 110,
   exportScale: 2,
 };
 

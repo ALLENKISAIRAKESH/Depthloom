@@ -69,6 +69,8 @@ export function App() {
   const loopRef = useRef<AnimationController | null>(null);
   const pointerDownRef = useRef(false);
   const lastDragRef = useRef({ time: 0, x: 0, y: 0 });
+  const lastHoverWaveRef = useRef({ time: 0, x: 0, y: 0 });
+  const animateIntroRef = useRef(true);
 
   const [sourceMode, setSourceMode] = useState<SourceMode>("none");
   const [gallery, setGallery] = useState<GalleryItem[]>([]);
@@ -234,7 +236,9 @@ export function App() {
 
   // Rebuild scene on resize or geometry/color/depth setting changes
   useEffect(() => {
-    rebuildScene(false);
+    const shouldAnimate = animateIntroRef.current;
+    animateIntroRef.current = false;
+    rebuildScene(shouldAnimate);
     const onResize = () => rebuildScene(false);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -332,16 +336,15 @@ export function App() {
     (index: number, animateIntro = true) => {
       if (index < 0 || index >= galleryRef.current.length) return;
       stopVideoAndWebcam();
-      setActiveImageIndex(index);
-      setSourceMode("image");
+      animateIntroRef.current = animateIntro;
+      wavesRef.current = [];
       setAiInference(null);
       setDepthModelStatus("idle");
       setDepthModelMessage("");
-      wavesRef.current = [];
-      sourceModeRef.current = "image";
-      setTimeout(() => rebuildScene(animateIntro), 0);
+      setActiveImageIndex(index);
+      setSourceMode("image");
     },
-    [stopVideoAndWebcam, rebuildScene],
+    [stopVideoAndWebcam],
   );
 
   const handleImageFiles = useCallback(
@@ -351,38 +354,32 @@ export function App() {
       try {
         const decodedList = await Promise.all(list.map((file) => decodeImageFile(file)));
         stopVideoAndWebcam();
-        setGallery((prev) => {
-          const next = [
-            ...prev,
-            ...decodedList.map((decoded, idx) => ({
-              id: `${Date.now()}-${idx}-${decoded.name}`,
-              decoded,
-            })),
-          ];
-          const targetIdx = next.length - 1;
-          setActiveImageIndex(targetIdx);
-          setSourceMode("image");
-          sourceModeRef.current = "image";
-          wavesRef.current = [];
-          setAiInference(null);
-          setDepthModelStatus("idle");
-          setDepthModelMessage("");
-          galleryRef.current = next;
-          setTimeout(() => rebuildScene(true), 0);
-          showToast(
-            next.length > 1
-              ? `${next.length} images loaded — use ← / → to switch`
-              : "Image loaded — click anywhere for waves",
-          );
-          return next;
-        });
-      } catch (err) {
+        const nextGallery = [
+          ...galleryRef.current,
+          ...decodedList.map((decoded, idx) => ({
+            id: `${Date.now()}-${idx}-${decoded.name}`,
+            decoded,
+          })),
+        ];
+        const targetIdx = nextGallery.length - 1;
+        animateIntroRef.current = true;
+        wavesRef.current = [];
+        setAiInference(null);
+        setDepthModelStatus("idle");
+        setDepthModelMessage("");
+        setGallery(nextGallery);
+        setActiveImageIndex(targetIdx);
+        setSourceMode("image");
         showToast(
-          err instanceof Error ? err.message : "This image could not be opened.",
+          nextGallery.length > 1
+            ? `${nextGallery.length} images loaded — use ← / → to switch`
+            : "Image loaded — move or click anywhere for waves",
         );
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "This image could not be opened.");
       }
     },
-    [stopVideoAndWebcam, rebuildScene, showToast],
+    [stopVideoAndWebcam, showToast],
   );
 
   const handleSelectSample = useCallback(
@@ -391,21 +388,17 @@ export function App() {
       if (!sample) return;
       stopVideoAndWebcam();
       const decoded = sample.render();
-      setGallery((prev) => {
-        const next = [...prev, { id: `${Date.now()}-${sample.id}`, decoded }];
-        const targetIdx = next.length - 1;
-        setActiveImageIndex(targetIdx);
-        setSourceMode("image");
-        sourceModeRef.current = "image";
-        wavesRef.current = [];
-        setAiInference(null);
-        galleryRef.current = next;
-        setTimeout(() => rebuildScene(true), 0);
-        return next;
-      });
-      showToast(`${sample.label} loaded — click or drag for waves`);
+      const nextGallery = [...galleryRef.current, { id: `${Date.now()}-${sample.id}`, decoded }];
+      const targetIdx = nextGallery.length - 1;
+      animateIntroRef.current = true;
+      wavesRef.current = [];
+      setAiInference(null);
+      setGallery(nextGallery);
+      setActiveImageIndex(targetIdx);
+      setSourceMode("image");
+      showToast(`${sample.label} loaded — move or click for waves`);
     },
-    [stopVideoAndWebcam, rebuildScene, showToast],
+    [stopVideoAndWebcam, showToast],
   );
 
   const handleVideoFile = useCallback(
@@ -415,29 +408,26 @@ export function App() {
         const decoded = await decodeVideoFile(file);
         stopVideoAndWebcam();
         activeVideoRef.current = decoded;
-        setSourceMode("video");
-        sourceModeRef.current = "video";
+        animateIntroRef.current = true;
         wavesRef.current = [];
-        rebuildScene(true);
-        showToast("Live video loaded — click anywhere for waves");
+        setSourceMode("video");
+        showToast("Live video loaded — move or click anywhere for waves");
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Video could not be loaded.");
       }
     },
-    [stopVideoAndWebcam, rebuildScene, showToast],
+    [stopVideoAndWebcam, showToast],
   );
 
   const toggleWebcam = useCallback(async () => {
     if (sourceModeRef.current === "webcam") {
       stopVideoAndWebcam();
       if (galleryRef.current.length > 0 && activeImageIndex >= 0) {
+        animateIntroRef.current = false;
         setSourceMode("image");
-        sourceModeRef.current = "image";
-        rebuildScene(false);
         showToast("Switched back to image");
       } else {
         setSourceMode("none");
-        sourceModeRef.current = "none";
         sceneRef.current = null;
         showToast("Camera stopped");
       }
@@ -464,15 +454,14 @@ export function App() {
       });
       await video.play();
       webcamRef.current = { video, stream };
-      setSourceMode("webcam");
-      sourceModeRef.current = "webcam";
+      animateIntroRef.current = true;
       wavesRef.current = [];
-      rebuildScene(true);
-      showToast("Live webcam active — click anywhere for waves");
+      setSourceMode("webcam");
+      showToast("Live webcam active — move or click anywhere for waves");
     } catch {
       showToast("Camera access denied or unavailable");
     }
-  }, [activeImageIndex, stopVideoAndWebcam, rebuildScene, showToast]);
+  }, [activeImageIndex, stopVideoAndWebcam, showToast]);
 
   const handleUpdateSettings = useCallback((patch: Partial<RendererSettings>) => {
     setActivePresetId(null);
@@ -726,21 +715,42 @@ export function App() {
       window.innerWidth,
       window.innerHeight,
     );
-    if (!pointerDownRef.current || sourceMode === "none" || settings.waveStrength <= 0) return;
+    if (sourceModeRef.current === "none" || settingsRef.current.waveStrength <= 0) return;
+
     const now = performance.now();
-    const moved = Math.hypot(
-      event.clientX - lastDragRef.current.x,
-      event.clientY - lastDragRef.current.y,
+    if (pointerDownRef.current) {
+      const moved = Math.hypot(
+        event.clientX - lastDragRef.current.x,
+        event.clientY - lastDragRef.current.y,
+      );
+      if (now - lastDragRef.current.time > 95 && moved > 24) {
+        lastDragRef.current = { time: now, x: event.clientX, y: event.clientY };
+        spawnRippleWave(
+          wavesRef.current,
+          event.clientX,
+          event.clientY,
+          window.innerWidth,
+          window.innerHeight,
+          settingsRef.current.waveStrength,
+        );
+      }
+      return;
+    }
+
+    // Also emit subtle kinetic ripples while moving the pointer across the portrait
+    const hoverMoved = Math.hypot(
+      event.clientX - lastHoverWaveRef.current.x,
+      event.clientY - lastHoverWaveRef.current.y,
     );
-    if (now - lastDragRef.current.time > 110 && moved > 26) {
-      lastDragRef.current = { time: now, x: event.clientX, y: event.clientY };
+    if (now - lastHoverWaveRef.current.time > 130 && hoverMoved > 38) {
+      lastHoverWaveRef.current = { time: now, x: event.clientX, y: event.clientY };
       spawnRippleWave(
         wavesRef.current,
         event.clientX,
         event.clientY,
         window.innerWidth,
         window.innerHeight,
-        settings.waveStrength,
+        Math.max(5, Math.round(settingsRef.current.waveStrength * 0.55)),
       );
     }
   };

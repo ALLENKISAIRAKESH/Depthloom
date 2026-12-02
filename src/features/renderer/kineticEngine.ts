@@ -439,7 +439,7 @@ export function renderKineticFrame(
     }
 
     if (useDepth && motionActive) {
-      const layerShift = (p.depth - 0.42) * settings.depthStrength * 18;
+      const layerShift = (p.depth - 0.42) * settings.depthStrength * 32;
       dispX += pointer.parallaxX * layerShift;
       dispY += pointer.parallaxY * layerShift;
     }
@@ -458,10 +458,12 @@ export function renderKineticFrame(
       const mdist2 = mdx * mdx + mdy * mdy;
       if (mdist2 < radiusSq && mdist2 > 1) {
         const mdist = Math.sqrt(mdist2);
-        const mforce = (1 - mdist / settings.motionRadius) * 7;
+        const falloff = 1 - mdist / settings.motionRadius;
+        const mforce = falloff * falloff * 24;
         dispX += (mdx / mdist) * mforce;
         dispY += (mdy / mdist) * mforce;
-        if (settings.glyphSet === "tiers" && Math.random() < 0.15) {
+        lift += Math.round(falloff * 75);
+        if (settings.glyphSet === "tiers" && Math.random() < 0.28) {
           drawChar = randomTierChar(p.tier);
         }
       }
