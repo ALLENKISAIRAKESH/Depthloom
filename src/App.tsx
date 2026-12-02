@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 
 type Palette = "original" | "mint" | "amber" | "ice";
 type GlyphSet = "standard" | "blocks" | "minimal";
@@ -188,14 +188,24 @@ function App() {
     }, "image/png");
   };
 
-  const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+  const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     pointerRef.current = { x: event.clientX - rect.left, y: event.clientY - rect.top, active: true };
     draw();
+    if (frameRef.current === null && interactive) {
+      const animate = () => {
+        if (!pointerRef.current.active || !interactive) { frameRef.current = null; return; }
+        draw();
+        frameRef.current = requestAnimationFrame(animate);
+      };
+      frameRef.current = requestAnimationFrame(animate);
+    }
   };
 
   const resetPointer = () => {
     pointerRef.current.active = false;
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
     draw();
   };
 
